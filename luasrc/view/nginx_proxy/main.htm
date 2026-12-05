@@ -13,7 +13,8 @@
 	.np-field.wide { grid-template-columns: 10.5em minmax(0, 1fr); }
 	.np-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
 		gap: 8px 14px; padding: 4px 0; }
-	.np-opts label { display: flex; align-items: center; gap: 7px; white-space: nowrap;
+	.np-opts.np-opts-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+	.np-opts label { display: flex; align-items: center; gap: 7px; white-space: normal;
 		padding: 5px 10px; border-radius: 6px; background: rgba(127,127,127,.10); }
 	.np-opts input[type=checkbox] { margin: 0; flex: 0 0 auto; }
 	.np-badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 88%;
@@ -34,6 +35,7 @@
 	.np-card form > .np-actions { max-width: 1180px; margin-left: auto; margin-right: auto; }
 	.np-result pre { white-space: pre-wrap; margin: 0; }
 	@media (max-width: 900px) {
+		.np-opts.np-opts-three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 		.np-row { grid-template-columns: 1fr; gap: 2px; padding: 10px 12px; }
 		.np-row { text-align: left; }
 		.np-row > span { display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; }
@@ -42,6 +44,7 @@
 		.np-ops { justify-content: flex-end; }
 	}
 	@media (max-width: 640px) {
+		.np-opts.np-opts-three { grid-template-columns: 1fr; }
 		.np-field { grid-template-columns: 1fr; gap: 4px; }
 		.np-field > label { text-align: left; }
 	}
@@ -231,8 +234,12 @@
 			</div>
 		</div>
 
+		<div class="np-field wide"><label><%:Extra directives%></label>
+			<textarea name="extra" rows="2" style="font-family:monospace" placeholder='proxy_cookie_path  /                  "/; Secure";'><%=edit and edit.extra or ""%></textarea>
+		</div>
+
 		<div class="np-field wide"><label><%:Options%></label>
-			<div class="np-opts">
+			<div class="np-opts np-opts-three">
 				<label><input type="checkbox" name="enabled" value="1"<%= ((not edit) or edit.enabled) and " checked" or ""%> /> <%:Enabled%></label>
 				<label><input type="checkbox" name="websocket" value="1"<%=edit and edit.ws and " checked" or ""%> /> <%:WebSocket%></label>
 				<label><input type="checkbox" name="allow_wan" value="1"<%=edit and edit.allow and " checked" or ""%> /> <%:Allow WAN%></label>
@@ -240,10 +247,6 @@
 				<label title="<%:Needs a certificate and a domain.%>"><input type="checkbox" name="redirect" value="1"<%=edit and edit.redirect and " checked" or ""%> /> <%:HTTP 301 to HTTPS%></label>
 				<label title="<%:Counts 401/403 on this vhost and bans the source IP. LAN/private IPs are never banned.%>"><input type="checkbox" name="f2b" value="1"<%=edit and edit.f2b and " checked" or ""%> /> <%:Fail2ban guard%></label>
 			</div>
-		</div>
-
-		<div class="np-field wide"><label><%:Extra directives%></label>
-			<textarea name="extra" rows="2" style="font-family:monospace" placeholder='proxy_cookie_path  /                  "/; Secure";'><%=edit and edit.extra or ""%></textarea>
 		</div>
 
 		<div class="np-actions">
