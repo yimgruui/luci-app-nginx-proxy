@@ -239,7 +239,7 @@ jobs:
             printf '|---|---|---|\n'
             printf '| ipk | OpenWrt 24.10.8 | `opkg install` |\n'
             printf '| apk | OpenWrt 25.12.6 | `apk add` |\n\n'
-            printf '系统要求：`nginx-ssl`、`luci-compat`、`openssl-util`、`nftables`；不要同时安装非 SSL 的 `nginx`。\n\n'
+            printf '系统要求：`nginx-ssl`、`luci-compat`、`openssl-util`、`nftables`（fw4 自带）；不要同时安装非 SSL 的 `nginx`。\n\n'
 
             printf '### 安装\n\n'
             printf '```sh\n'

@@ -9,7 +9,7 @@ PKG_MAINTAINER:=yimgruui
 LUCI_TITLE:=LuCI app: simple nginx reverse proxy rules
 LUCI_DESCRIPTION:=Add "domain -> LAN host:port" reverse proxy rules on top of the existing nginx. \
 Only /etc/nginx/conf.d/proxy.d/ is generated; the LuCI server configuration is never touched.
-LUCI_DEPENDS:=+luci-compat +nginx-ssl +openssl-util +nftables
+LUCI_DEPENDS:=+luci-compat +nginx-ssl +openssl-util
 LUCI_PKGARCH:=all
 
 define Package/luci-app-nginx-proxy/postinst

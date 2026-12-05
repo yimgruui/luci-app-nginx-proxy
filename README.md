@@ -50,7 +50,7 @@
 | 系统 | OpenWrt / ImmortalWrt 24.10（ipk）与 25.12（apk）；更老版本未测试 |
 | nginx | **`nginx-ssl`**（带 SSL 模块）。不要同时装非 SSL 的 `nginx` |
 | LuCI | `luci-compat` |
-| 工具 | `openssl-util`（生成/校验 htpasswd）、`nftables`（Fail2ban 防护） |
+| 工具 | `openssl-util`（生成/校验 htpasswd）、`nftables`（fw4 自带，通常无需单独安装） |
 | 架构 | `all`（纯脚本 + LuCI 页面） |
 
 ## 安装
@@ -193,7 +193,7 @@ acme.sh --install-cert -d nas.example.com \
 - 封禁：加入独立 nftables 表 `npxy_guard`，`bantime` 秒后自动过期；不写入 `fw4`，防火墙 reload 不会清掉；
 - 白名单：私网、回环、链路本地和 CGNAT 地址永不封禁，避免把 LAN 用户锁在外面；
 - 日志超过 8 MB 自动轮转；`/var/log` 是 tmpfs，重启后清空；
-- 页面可改阈值、选择统计哪些状态码、清空全部封禁。
+- 页面可改阈值、选择统计哪些状态码、清空全部封禁；标准 fw4 固件自带 `nft`，精简固件若没有请先安装 `nftables`。
 
 ### 开销
 
