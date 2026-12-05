@@ -22,6 +22,7 @@
 - 可选「允许公网访问」：自动维护 `npxy_v4` / `npxy_v6` 防火墙规则；
 - 可选「HTTP 跳 HTTPS」：为规则域名在 80 端口生成跳转；
 - 可选「Fail2ban 防护」：只给勾选规则的站点写独立访问日志，401/403 超过阈值后把来源 IP 放进独立 nftables 集合，按时间自动解封；不依赖 Python/fail2ban 包；
+- 可选「WAN 丢弃日志」：给 fw4 的 WAN zone 开启 `10/minute` 限速的丢弃日志；记录启用前的原值，关闭或卸载插件时恢复；
 - 每条规则可加逐行 nginx `location` 指令，写错由 `nginx -t` 拦下并整份回滚；
 - 保存时校验目标、端口、域名字符集和 `extra` 语法；证书路径必须在允许列表内；开启认证但用户表为空时所有请求都会被拒绝（fail-closed），不会出现「以为有认证其实没有」。
 
@@ -80,7 +81,7 @@ rm -rf /etc/nginx/conf.d/proxy.d /etc/nginx-proxy
 /etc/init.d/nginx reload
 ```
 
-包本身不会删你的证书和配置，确认不再需要后再手动清理。
+包本身不会删你的证书和配置，确认不再需要后再手动清理。正常卸载会先执行 `prerm`，自动调用 `wanlog off` 恢复 WAN 丢弃日志的原值；升级时若包管理器传递 `PKG_UPGRADE=1` 则保留，否则按卸载处理恢复一次，升级后重新开启即可。
 
 ## 快速开始
 
@@ -209,6 +210,41 @@ acme.sh --install-cert -d nas.example.com \
 - 封禁表在重启或服务重启后清空；需要长期黑名单请用防火墙规则；
 - 它不是 WAF，也不做限速，不能替代上游自身的认证和补丁。
 
+## WAN 丢弃日志
+
+这是 **系统级 fw4 设置**，不是按规则生效的防护：开启后记录 WAN 区域被拒绝/丢弃的包，
+用于观察扫描和攻击面。默认限速 `10/minute`，避免刷爆 `logread` 的 512 KB 环形缓冲。
+
+页面在「Fail2ban guard」下方有独立卡片；命令行：
+
+```sh
+nginx-proxy wanlog status    # 当前状态、WAN zone、原值
+nginx-proxy wanlog on        # 记录原值，设置 log=1、log_limit=10/minute
+nginx-proxy wanlog off       # 恢复原值
+```
+
+行为与边界：
+
+- 按 `name=wan` 查找区域，不依赖 `@zone[N]` 顺序；
+- 记录的是 `firewall.<wan>.log` 与 `log_limit` 的原值；`off` 时恢复，原值不存在则删除；
+- 日志覆盖 input reject、forward reject 和 WAN outbound drop，三者共用同一个限速；
+- 规则位于 `reject_from_wan` 链中，在 `npxy` 放行和 `ct status dnat accept` 之后，不会挡住反代端口或端口转发；
+- 只适用于 fw4；fw3 固件请用 iptables 的 `-m limit` 自行实现；
+- 它记录的是防火墙层丢弃，不记录 nginx 的 401/403；后者用上面的「Fail2ban 防护」。
+
+查看：
+
+```sh
+logread | grep 'reject wan in:'
+nft list table inet fw4 | grep -A3 'wan.log_limit'
+```
+
+卸载行为：
+
+- 正常 `opkg remove` / `apk del` / LuCI 卸载会先执行 `prerm`，自动调用 `wanlog off` 恢复原值；
+- 升级时包管理器若传递 `PKG_UPGRADE=1`，会跳过恢复并保留设置；若没有传递，则按卸载处理恢复原值（安全默认），升级后重新开启即可；
+- 如果直接删文件、刷机或强制移除，`prerm` 不会执行；请在移除前手动运行 `nginx-proxy wanlog off`。
+
 ## 防火墙与公网访问
 
 勾选「允许公网访问」后，插件维护两条防火墙规则：
@@ -230,6 +266,8 @@ nginx-proxy apply            # 渲染 + nginx -t + reload，失败回滚
 nginx-proxy test             # 只渲染并 nginx -t，不改线上配置
 nginx-proxy render <dir>     # 渲染到指定目录，便于比对
 nginx-proxy show <section>   # 查看某条规则的渲染结果
+nginx-proxy wanlog status    # WAN 丢弃日志状态
+nginx-proxy wanlog on|off    # 开启 / 恢复 WAN 丢弃日志
 
 nginx-proxy-guard status     # 防护状态、封禁数量、当前阈值
 nginx-proxy-guard unban <ip> # 手动解封一个 IP
@@ -267,6 +305,8 @@ nginx-proxy-guard flush      # 清空全部封禁
 | LuCI 打不开 | 本插件不碰 LuCI 配置；若固件带 `nginx-guard`，看 `logread \| grep nginx-guard` |
 | 升级后规则没了 | 检查 `/etc/sysupgrade.conf` 是否保留 `/etc/nginx-proxy` 与 `/etc/config/nginx_proxy`；插件自身不写保留清单 |
 | Fail2ban 显示已停止 | `nginx-proxy-guard needed; echo $?`；确认至少一条规则勾选并启用，再看 `logread \| grep nginx-proxy-guard` |
+| WAN 丢弃日志没有输出 | `nginx-proxy wanlog status` 确认 `enabled=yes`；再 `nft list table inet fw4 \| grep wan.log_limit`，并确认有 WAN 入站流量 |
+| 卸载后 WAN 日志设置还在 | `wanlog off` 未执行；先跑 `nginx-proxy wanlog off`，或检查包管理器的 `prerm` 是否被跳过 |
 | 封禁不生效 | `nft list table inet npxy_guard`；确认请求确实返回 401/403，且来源不是私网/回环地址 |
 | 正常用户被封 | 页面「清空全部封禁」，或 `nginx-proxy-guard unban <ip>`；再把该状态码从统计里去掉 |
 
@@ -278,6 +318,7 @@ nginx-proxy-guard flush      # 清空全部封禁
 - `extra` 是逃生口，写入的指令由使用者负责；
 - 只支持 TCP 放行；
 - Fail2ban 防护只解析 nginx 访问日志，不解析上游应用自己的日志；CDN 后面会封错地址；
+- WAN 丢弃日志是全局 fw4 设置，会影响该区域所有丢弃流量，不是本插件独占；
 - 依赖现有 nginx 的 `uci.conf` 结构（`include conf.d/*.conf`），换 Web 栈前先确认。
 
 ## 构建

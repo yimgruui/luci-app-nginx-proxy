@@ -60,6 +60,26 @@ local function guard_status()
 end
 
 
+-- WAN 丢弃日志限速是 fw4 的系统级设置；状态由 helper 的 wanlog status 提供。
+local function wanlog_status()
+	local st = {
+		enabled = false, zone = "", current_log = "", current_limit = "", limit = "10/minute",
+		original_log_set = false, original_log = "",
+		original_limit_set = false, original_limit = "",
+		drift = false,
+	}
+	local out = sys.exec("/usr/sbin/nginx-proxy wanlog status 2>/dev/null") or ""
+	for line in out:gmatch("[^\n]+") do
+		local k, v = line:match("^([%w_]+)=(.*)$")
+		if k then st[k] = v end
+	end
+	st.enabled = st.enabled == "yes"
+	st.original_log_set = st.original_log_set == "1"
+	st.original_limit_set = st.original_limit_set == "1"
+	st.drift = st.enabled and (st.current_log ~= "1" or st.current_limit ~= st.limit)
+	return st
+end
+
 function index()
 	entry({"admin", "services", "nginx_proxy"}, call("action_page"), translate("Nginx Reverse Proxy"), 62).leaf = true
 end
@@ -255,6 +275,14 @@ local function handle_post()
 		return { out = sys.exec("/usr/sbin/nginx-proxy-guard flush 2>&1"), err = "" }
 	end
 
+	if action == "wanlog_on" then
+		return { out = sys.exec("/usr/sbin/nginx-proxy wanlog on 2>&1"), err = "" }
+	end
+
+	if action == "wanlog_off" then
+		return { out = sys.exec("/usr/sbin/nginx-proxy wanlog off 2>&1"), err = "" }
+	end
+
 	if action == "upload" then
 		local cname = (http.formvalue("cert_name") or ""):gsub("[^A-Za-z0-9_.%-]", "")
 		local crt = http.formvalue("cert_pem") or ""
@@ -383,6 +411,7 @@ function action_page()
 		edit = edit,
 		settings = load_settings(),
 		guard = guard_status(),
+		wanlog = wanlog_status(),
 		conftext = conftext,
 		confid = cid,
 		appver = pkgver("luci-app-nginx-proxy"),

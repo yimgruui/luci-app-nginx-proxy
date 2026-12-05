@@ -167,6 +167,38 @@
 </div>
 
 <div class="np-card">
+	<h3><%:WAN drop log%></h3>
+	<p class="cbi-value-description">
+		<%:Optional: log packets dropped by the system firewall (fw4 WAN zone) at a limited rate. This is a global firewall setting, not a per-rule guard. Disabling or uninstalling restores the values saved before enabling.%>
+	</p>
+	<div class="np-about">
+		<span><%:Status%></span><span><% if wanlog.enabled then %><span class="np-badge"><%:Enabled%></span><% else %><%:Disabled%><% end %></span>
+		<span><%:WAN zone%></span><span><code><%=wanlog.zone ~= "" and wanlog.zone or "-"%></code></span>
+		<span><%:Current log%></span><span><code><% if wanlog.current_log ~= "" then %><%=wanlog.current_log%><% else %>(<%:unset%>)<% end %></code></span>
+		<span><%:Current limit%></span><span><code><% if wanlog.current_limit ~= "" then %><%=wanlog.current_limit%><% else %>(<%:unset%>)<% end %></code></span>
+		<% if wanlog.enabled then %>
+		<span><%:Saved original%></span><span><code>log=<% if wanlog.original_log_set and wanlog.original_log ~= "" then %><%=wanlog.original_log%><% else %>(<%:unset%>)<% end %>, limit=<% if wanlog.original_limit_set and wanlog.original_limit ~= "" then %><%=wanlog.original_limit%><% else %>(<%:unset%>)<% end %></code></span>
+		<% end %>
+	</div>
+	<% if wanlog.drift then %>
+	<p class="cbi-value-description" style="color:#c62828"><%:The current firewall values differ from what this plugin set. Disabling still restores the saved original values.%></p>
+	<% end %>
+	<% if wanlog.enabled then %>
+	<form method="post" onsubmit="return confirm('<%:Restore the firewall values from before enabling?%>')">
+		<input type="hidden" name="token" value="<%=token%>" />
+		<input type="hidden" name="action" value="wanlog_off" />
+		<div class="np-actions"><button type="submit" class="cbi-button cbi-button-reset"><%:Disable and restore%></button></div>
+	</form>
+	<% else %>
+	<form method="post">
+		<input type="hidden" name="token" value="<%=token%>" />
+		<input type="hidden" name="action" value="wanlog_on" />
+		<div class="np-actions"><button type="submit" class="cbi-button cbi-button-apply"><%:Enable WAN drop log%></button></div>
+	</form>
+	<% end %>
+</div>
+
+<div class="np-card">
 	<h3><% if edit then %><%:Edit rule%>: <code><%=edit.name%></code><% else %><%:Add rule%><% end %></h3>
 	<form method="post">
 		<input type="hidden" name="token" value="<%=token%>" />

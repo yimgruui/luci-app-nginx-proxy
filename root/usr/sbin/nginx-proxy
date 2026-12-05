@@ -226,6 +226,131 @@ collect_wan() {
 	esac
 }
 
+# ---------------------------------------------------------------------------
+# WAN 丢弃日志限速（系统级 fw4 设置，不属于某条反代规则）
+#
+# 记录原值后再改 WAN zone；关闭或卸载时恢复原值，避免把用户的防火墙配置
+# 永久改成插件的默认。只按 name=wan 找 zone，不依赖 @zone[N] 顺序。
+# ---------------------------------------------------------------------------
+WANLOG_LIMIT=10/minute
+
+wanlog_zone() {
+	local s n
+	for s in $(uci -q show firewall | sed -n 's/^firewall\.\([^=]*\)=zone$/\1/p'); do
+		n=$(uci -q get "firewall.$s.name")
+		[ "$n" = "wan" ] && { echo "$s"; return 0; }
+	done
+	return 1
+}
+
+wanlog_reload() {
+	if command -v fw4 >/dev/null 2>&1; then
+		fw4 reload >/dev/null 2>&1
+	else
+		/etc/init.d/firewall reload >/dev/null 2>&1
+	fi
+}
+
+wanlog_status() {
+	local zone en curlog curlim
+	zone=$(wanlog_zone)
+	[ -n "$zone" ] || zone=$(uci -q get nginx_proxy.wanlog.zone)
+	en=$(uci -q get nginx_proxy.wanlog.enabled)
+	curlog=""; curlim=""
+	if [ -n "$zone" ]; then
+		curlog=$(uci -q get "firewall.$zone.log" 2>/dev/null)
+		curlim=$(uci -q get "firewall.$zone.log_limit" 2>/dev/null)
+	fi
+	echo "enabled=$([ "$en" = "1" ] && echo yes || echo no)"
+	echo "zone=$zone"
+	echo "current_log=$curlog"
+	echo "current_limit=$curlim"
+	echo "limit=$WANLOG_LIMIT"
+	echo "original_log_set=$(uci -q get nginx_proxy.wanlog.orig_log_set)"
+	echo "original_log=$(uci -q get nginx_proxy.wanlog.orig_log)"
+	echo "original_limit_set=$(uci -q get nginx_proxy.wanlog.orig_limit_set)"
+	echo "original_limit=$(uci -q get nginx_proxy.wanlog.orig_limit)"
+}
+
+wanlog_on() {
+	local zone old v
+	zone=$(wanlog_zone) || { echo "FAILED"; echo "no WAN zone"; return 1; }
+
+	# 已经是开启状态但 zone 变了：先按旧 zone 恢复，再重新记录
+	if [ "$(uci -q get nginx_proxy.wanlog.enabled)" = "1" ]; then
+		old=$(uci -q get nginx_proxy.wanlog.zone)
+		[ "$old" = "$zone" ] || wanlog_off >/dev/null 2>&1
+	fi
+
+	if [ "$(uci -q get nginx_proxy.wanlog.enabled)" != "1" ]; then
+		uci -q delete nginx_proxy.wanlog 2>/dev/null
+		uci set nginx_proxy.wanlog=wanlog
+		uci set nginx_proxy.wanlog.enabled=1
+		uci set nginx_proxy.wanlog.zone="$zone"
+
+		if v=$(uci -q get "firewall.$zone.log"); then
+			uci set nginx_proxy.wanlog.orig_log_set=1
+			uci set nginx_proxy.wanlog.orig_log="$v"
+		else
+			uci set nginx_proxy.wanlog.orig_log_set=0
+		fi
+		if v=$(uci -q get "firewall.$zone.log_limit"); then
+			uci set nginx_proxy.wanlog.orig_limit_set=1
+			uci set nginx_proxy.wanlog.orig_limit="$v"
+		else
+			uci set nginx_proxy.wanlog.orig_limit_set=0
+		fi
+		uci commit nginx_proxy
+	fi
+
+	uci set "firewall.$zone.log=1"
+	uci set "firewall.$zone.log_limit=$WANLOG_LIMIT"
+	uci commit firewall
+	wanlog_reload || { echo "FAILED"; echo "firewall reload failed"; return 1; }
+	echo "OK"
+	echo "zone=$zone"
+}
+
+wanlog_off() {
+	local zone v
+	if [ "$(uci -q get nginx_proxy.wanlog.enabled)" != "1" ]; then
+		echo "OK"
+		echo "already disabled"
+		return 0
+	fi
+
+	zone=$(wanlog_zone)
+	if [ -n "$zone" ]; then
+		if [ "$(uci -q get nginx_proxy.wanlog.orig_log_set)" = "1" ]; then
+			v=$(uci -q get nginx_proxy.wanlog.orig_log)
+			if [ -n "$v" ]; then
+				uci set "firewall.$zone.log=$v"
+			else
+				uci -q delete "firewall.$zone.log"
+			fi
+		else
+			uci -q delete "firewall.$zone.log"
+		fi
+		if [ "$(uci -q get nginx_proxy.wanlog.orig_limit_set)" = "1" ]; then
+			v=$(uci -q get nginx_proxy.wanlog.orig_limit)
+			if [ -n "$v" ]; then
+				uci set "firewall.$zone.log_limit=$v"
+			else
+				uci -q delete "firewall.$zone.log_limit"
+			fi
+		else
+			uci -q delete "firewall.$zone.log_limit"
+		fi
+		uci commit firewall
+		wanlog_reload || { echo "FAILED"; echo "firewall reload failed"; return 1; }
+	fi
+
+	uci set nginx_proxy.wanlog.enabled=0
+	uci commit nginx_proxy
+	echo "OK"
+	echo "restored"
+}
+
 do_apply() {
 	local out tmp=/tmp/nginx-proxy.new
 	local lock=/var/lock/nginx-proxy.lock i=0
@@ -279,5 +404,12 @@ case "${1:-apply}" in
 		render_one "$2" "$d" || true
 		if [ -f "$d/$2.conf" ]; then cat "$d/$2.conf"; else echo "# no such rule: $2"; fi
 		rm -rf "$d" ;;
-	*) echo "usage: nginx-proxy {apply|render|test|show <section>}" >&2; exit 1 ;;
+	wanlog)
+		case "${2:-status}" in
+			on)     wanlog_on ;;
+			off)    wanlog_off ;;
+			status) wanlog_status ;;
+			*) echo "usage: nginx-proxy wanlog {on|off|status}" >&2; exit 1 ;;
+		esac ;;
+	*) echo "usage: nginx-proxy {apply|render|test|show <section>|wanlog <on|off|status>}" >&2; exit 1 ;;
 esac

@@ -324,3 +324,39 @@ msgstr "至少选择一个 HTTP 状态码。"
 
 msgid "Invalid IP address."
 msgstr "IP 地址无效。"
+
+msgid "Disabled"
+msgstr "已关闭"
+
+msgid "WAN drop log"
+msgstr "WAN 丢弃日志"
+
+msgid "Optional: log packets dropped by the system firewall (fw4 WAN zone) at a limited rate. This is a global firewall setting, not a per-rule guard. Disabling or uninstalling restores the values saved before enabling."
+msgstr "可选：按限速记录系统防火墙（fw4 WAN zone）丢弃的包。这是全局防火墙设置，不是单条规则的防护；关闭或卸载插件会恢复启用前保存的值。"
+
+msgid "WAN zone"
+msgstr "WAN 区域"
+
+msgid "Current log"
+msgstr "当前日志"
+
+msgid "Current limit"
+msgstr "当前限速"
+
+msgid "Saved original"
+msgstr "已保存原值"
+
+msgid "unset"
+msgstr "未设置"
+
+msgid "The current firewall values differ from what this plugin set. Disabling still restores the saved original values."
+msgstr "当前防火墙值与插件设置的不一致；关闭时仍会恢复此前保存的原值。"
+
+msgid "Restore the firewall values from before enabling?"
+msgstr "恢复启用前的防火墙值？"
+
+msgid "Disable and restore"
+msgstr "关闭并恢复"
+
+msgid "Enable WAN drop log"
+msgstr "启用 WAN 丢弃日志"

@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-nginx-proxy
-PKG_VERSION:=1.8.0
+PKG_VERSION:=1.9.0
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=yimgruui
@@ -26,6 +26,8 @@ endef
 define Package/luci-app-nginx-proxy/prerm
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
+	# 卸载时恢复插件改过的 WAN 日志设置；升级时保留（PKG_UPGRADE=1）
+	[ "$${PKG_UPGRADE}" = "1" ] || /usr/sbin/nginx-proxy wanlog off >/dev/null 2>&1
 	/etc/init.d/nginx-proxy-guard stop 2>/dev/null
 	/etc/init.d/nginx-proxy-guard disable 2>/dev/null
 	rm -f /tmp/luci-indexcache* /tmp/luci-modulecache/* 2>/dev/null

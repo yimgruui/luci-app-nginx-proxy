@@ -231,6 +231,7 @@ jobs:
             printf '%s\n' "- TLS（上传证书或引用已有证书）、WebSocket、Basic Auth、IPv4/IPv6 双栈"
             printf '%s\n' "- 可选 WAN 放行（仅 TCP）与 80 → HTTPS 跳转"
             printf '%s\n' "- 可选 Fail2ban：按站点独立日志，401/403 超阈值自动加入 nftables 封禁集合，不需要 Python"
+            printf '%s\n' "- 可选 WAN 丢弃日志：按 fw4 WAN zone 记录被拒绝的包并限速 10/minute，避免刷爆 logread"
             printf '%s\n' "- 保存即校验：nginx -t 不通过自动回滚上一版"
             printf '%s\n\n' "- 同一个源码同时产出 24.10 的 ipk 与 25.12 的 apk"
 
@@ -254,6 +255,7 @@ jobs:
             printf '%s\n' '- 覆盖安装即可；`/etc/config/nginx_proxy`、证书与认证用户不会被删除。'
             printf '%s\n' "- 升级后建议打开页面点一次「保存并应用」，让新版本重新渲染配置。"
             printf '%s\n' "- 1.8.0 起可按规则勾选「Fail2ban guard」；不勾选不会写访问日志，也不会启动守护进程。"
+            printf '%s\n' "- 1.9.0 起可在页面单独开启「WAN drop log」；开启时记录原值，正常卸载会恢复，升级通常保留。"
             printf '%s\n' '- 升级固件时是否保留配置取决于 `/etc/sysupgrade.conf`；插件自身不写保留清单。'
             printf '%s\n\n' '- 从旧版升级后如果规则异常，先看页面报错，再执行 `nginx-proxy test` 定位。'
 
