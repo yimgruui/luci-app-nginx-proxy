@@ -215,10 +215,10 @@ jobs:
           set -euo pipefail
           PREV="$(git describe --tags --abbrev=0 "${GITHUB_SHA}^" 2>/dev/null || true)"
           if [[ -n "$PREV" && "$PREV" != "$TAG" ]]; then
-            CHANGES="$(git log --no-merges --pretty='- %s' "$PREV..$GITHUB_SHA" | head -n 40)"
+            CHANGES="$(git log --no-merges --pretty='- %s' "$PREV..$GITHUB_SHA" | grep -v '^- Initial commit$' | head -n 40)"
             COMPARE="https://github.com/${GITHUB_REPOSITORY}/compare/$PREV...$TAG"
           else
-            CHANGES="$(git log --no-merges --pretty='- %s' -n 20 "$GITHUB_SHA")"
+            CHANGES="$(git log --no-merges --pretty='- %s' -n 20 "$GITHUB_SHA" | grep -v '^- Initial commit$')"
             COMPARE=""
           fi
           [[ -n "$CHANGES" ]] || CHANGES="- 维护性更新"
@@ -255,7 +255,7 @@ jobs:
             printf '%s\n' "- 升级后建议打开页面点一次「保存并应用」，让新版本重新渲染配置。"
             printf '%s\n' "- 1.8.0 起可按规则勾选「Fail2ban guard」；不勾选不会写访问日志，也不会启动守护进程。"
             printf '%s\n' '- 升级固件时是否保留配置取决于 `/etc/sysupgrade.conf`；插件自身不写保留清单。'
-            printf '%s\n\n' "- 从旧版升级后如果规则异常，先看页面报错，再执行 `nginx-proxy test` 定位。"
+            printf '%s\n\n' '- 从旧版升级后如果规则异常，先看页面报错，再执行 `nginx-proxy test` 定位。'
 
             printf '### 本次变更\n\n%s\n\n' "$CHANGES"
             if [[ -n "$COMPARE" ]]; then printf '完整对比：%s\n\n' "$COMPARE"; fi
