@@ -7,7 +7,8 @@
 	.np-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 28px; }
 	.np-field { display: grid; grid-template-columns: 10.5em minmax(0, 1fr); gap: 20px; align-items: center; padding: 5px 0; }
 	.np-field > label { text-align: right; opacity: .8; font-size: 93%; line-height: 1.3; white-space: nowrap; }
-	.np-field input[type=text], .np-field input[type=password], .np-field select, .np-field textarea {
+	.np-field input[type=text], .np-field input[type=password], .np-field input[type=number],
+	.np-field select, .np-field textarea {
 		width: 100%; box-sizing: border-box; }
 	.np-field.wide { grid-template-columns: 10.5em minmax(0, 1fr); }
 	.np-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -93,7 +94,8 @@
 				<% if r.cert ~= "" then %><span class="np-badge">TLS</span><% end %>
 				<% if r.auth then %><span class="np-badge">Auth</span><% end %>
 				<% if r.allow then %><span class="np-badge">WAN</span><% end %>
-				<% if not r.cert and not r.auth and not r.allow then %>-<% end %>
+				<% if r.f2b then %><span class="np-badge">F2B</span><% end %>
+				<% if not r.cert and not r.auth and not r.allow and not r.f2b then %>-<% end %>
 			</span>
 			<span data-label="<%:Enabled%>">
 				<form method="post" style="margin:0">
@@ -122,6 +124,46 @@
 		<div class="np-row"><span class="np-empty"><%:No rules yet.%></span></div>
 		<% end %>
 	</div>
+</div>
+
+<div class="np-card">
+	<h3><%:Fail2ban guard%></h3>
+	<p class="cbi-value-description">
+		<%:Built-in lightweight guard: no Python or fail2ban package is required. It writes an access log only for the rules with "Fail2ban guard" checked, counts 401/403, and puts repeat offenders into an isolated nftables set with a timeout.%>
+	</p>
+	<div class="np-about">
+		<span><%:Status%></span><span><% if guard.running then %><span class="np-badge"><%:Running%></span><% else %><%:Stopped%><% end %></span>
+		<span><%:Banned IPs%></span><span><%=guard.banned%> (IPv4 <%=guard.banned4%>, IPv6 <%=guard.banned6%>)</span>
+		<span><%:Log directory%></span><span><code>/var/log/nginx-proxy/</code></span>
+	</div>
+	<form method="post">
+		<input type="hidden" name="token" value="<%=token%>" />
+		<input type="hidden" name="action" value="saveguard" />
+		<div class="np-grid">
+			<div>
+				<div class="np-field"><label><%:Max retries%></label><input type="number" name="f2b_maxretry" value="<%=settings.maxretry%>" min="1" max="100" /></div>
+				<div class="np-field"><label><%:Find time (seconds)%></label><input type="number" name="f2b_findtime" value="<%=settings.findtime%>" min="60" max="86400" /></div>
+				<div class="np-field"><label><%:Ban time (seconds)%></label><input type="number" name="f2b_bantime" value="<%=settings.bantime%>" min="60" max="604800" /></div>
+			</div>
+			<div>
+				<div class="np-field"><label><%:Count HTTP status%></label>
+					<div class="np-opts">
+						<label><input type="checkbox" name="f2b_code_401" value="1"<%=settings.code401 and " checked" or ""%> /> 401</label>
+						<label><input type="checkbox" name="f2b_code_403" value="1"<%=settings.code403 and " checked" or ""%> /> 403</label>
+					</div>
+				</div>
+				<div class="np-field wide"><label></label><span class="cbi-value-description"><%:Private, loopback and link-local addresses are never banned.%></span></div>
+			</div>
+		</div>
+		<div class="np-actions">
+			<button type="submit" class="cbi-button cbi-button-apply"><%:Save guard settings%></button>
+		</div>
+	</form>
+	<form method="post" style="margin-top:8px" onsubmit="return confirm('<%:Clear all bans?%>')">
+		<input type="hidden" name="token" value="<%=token%>" />
+		<input type="hidden" name="action" value="flushguard" />
+		<div class="np-actions"><button type="submit" class="cbi-button cbi-button-reset"><%:Clear all bans%></button></div>
+	</form>
 </div>
 
 <div class="np-card">
@@ -164,6 +206,7 @@
 				<label><input type="checkbox" name="allow_wan" value="1"<%=edit and edit.allow and " checked" or ""%> /> <%:Allow WAN%></label>
 				<label title="<%:Uses the shared user list below.%>"><input type="checkbox" name="auth" value="1"<%=edit and edit.auth and " checked" or ""%> /> <%:Require login%></label>
 				<label title="<%:Needs a certificate and a domain.%>"><input type="checkbox" name="redirect" value="1"<%=edit and edit.redirect and " checked" or ""%> /> <%:HTTP 301 to HTTPS%></label>
+				<label title="<%:Counts 401/403 on this vhost and bans the source IP. LAN/private IPs are never banned.%>"><input type="checkbox" name="f2b" value="1"<%=edit and edit.f2b and " checked" or ""%> /> <%:Fail2ban guard%></label>
 			</div>
 		</div>
 
@@ -238,7 +281,7 @@
 		<span><%:Version%></span><span><%=pcdata(appver)%></span>
 		<span><%:License%></span><span>MIT</span>
 		<span><%:Source code%></span><span><a href="https://github.com/yimgruui/luci-app-nginx-proxy" target="_blank" rel="noopener">yimgruui/luci-app-nginx-proxy</a></span>
-		<span><%:Requires%></span><span>nginx-ssl, openssl-util, luci-compat</span>
+		<span><%:Requires%></span><span>nginx-ssl, openssl-util, luci-compat, nftables</span>
 		<span><%:Rules%></span><span><%=#rules%></span>
 		<span><%:Auth users%></span><span><%=#users%></span>
 	</div>

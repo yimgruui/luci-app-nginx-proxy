@@ -267,3 +267,60 @@ msgstr "依赖"
 
 msgid "Only /etc/nginx/conf.d/proxy.d/ is generated. Every save is tested with nginx -t and rolled back on failure, so a bad rule cannot lock you out of LuCI."
 msgstr "只生成 /etc/nginx/conf.d/proxy.d/；每次保存都会先跑 nginx -t，失败自动回滚，不会因为写错规则把 LuCI 锁在门外。"
+
+msgid "Fail2ban guard"
+msgstr "Fail2ban 防护"
+
+msgid "Counts 401/403 on this vhost and bans the source IP. LAN/private IPs are never banned."
+msgstr "统计该站点的 401/403，并封禁来源 IP；LAN/私有地址永不封禁。"
+
+msgid "Built-in lightweight guard: no Python or fail2ban package is required. It writes an access log only for the rules with \"Fail2ban guard\" checked, counts 401/403, and puts repeat offenders into an isolated nftables set with a timeout."
+msgstr "内置轻量防护：不需要 Python 或 fail2ban 包。只给勾选「Fail2ban 防护」的规则写访问日志，统计 401/403，并把反复失败的来源 IP 放进独立的 nftables 集合，按超时自动解封。"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Banned IPs"
+msgstr "已封禁 IP"
+
+msgid "Log directory"
+msgstr "日志目录"
+
+msgid "Max retries"
+msgstr "最大失败次数"
+
+msgid "Find time (seconds)"
+msgstr "统计窗口（秒）"
+
+msgid "Ban time (seconds)"
+msgstr "封禁时长（秒）"
+
+msgid "Count HTTP status"
+msgstr "统计状态码"
+
+msgid "Private, loopback and link-local addresses are never banned."
+msgstr "私有、回环和链路本地地址永不封禁。"
+
+msgid "Save guard settings"
+msgstr "保存防护设置"
+
+msgid "Clear all bans"
+msgstr "清空全部封禁"
+
+msgid "Clear all bans?"
+msgstr "确定清空全部封禁？"
+
+msgid "Thresholds are out of range."
+msgstr "阈值超出允许范围。"
+
+msgid "Select at least one HTTP status."
+msgstr "至少选择一个 HTTP 状态码。"
+
+msgid "Invalid IP address."
+msgstr "IP 地址无效。"

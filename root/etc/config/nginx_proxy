@@ -1,2 +1,8 @@
 # Reverse proxy rules for luci-app-nginx-proxy.
 # Managed by the web UI: Services -> Nginx Reverse Proxy.
+
+config settings 'settings'
+	option f2b_maxretry '5'
+	option f2b_findtime '600'
+	option f2b_bantime '3600'
+	option f2b_codes '401 403'

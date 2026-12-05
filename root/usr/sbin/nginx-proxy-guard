@@ -1,0 +1,227 @@
+#!/bin/sh
+# nginx-proxy-guard：内置的轻量 fail2ban 风格防护。
+#
+# 只做三件事：
+#   1. 给勾选了 Fail2ban 的反代规则生成独立 access_log（格式见 render_all）；
+#   2. tail 这些日志，统计 401/403；
+#   3. 超过阈值的来源 IP 放进独立的 nftables 表，按 bantime 自动过期。
+#
+# 不依赖 Python/fail2ban 包；不修改 fw4 表，防火墙 reload 不会清掉封禁。
+# 私网、回环、链路本地地址永不封禁，避免把 LAN 用户锁在外面。
+
+. /lib/functions.sh
+
+TABLE=npxy_guard
+LOG_DIR=/var/log/nginx-proxy
+AWK=/usr/share/nginx-proxy/guard.awk
+FIFO=/tmp/nginx-proxy-guard.fifo
+
+log() { logger -t nginx-proxy-guard "$*"; }
+
+load_settings() {
+	config_load nginx_proxy
+	config_get MAXRETRY settings f2b_maxretry 5
+	config_get FINDTIME settings f2b_findtime 600
+	config_get BANTIME settings f2b_bantime 3600
+	config_get CODES_RAW settings f2b_codes "401 403"
+
+	case "$MAXRETRY" in ''|*[!0-9]*) MAXRETRY=5;; esac
+	[ "$MAXRETRY" -ge 1 ] 2>/dev/null || MAXRETRY=5
+	[ "$MAXRETRY" -le 100 ] 2>/dev/null || MAXRETRY=100
+
+	case "$FINDTIME" in ''|*[!0-9]*) FINDTIME=600;; esac
+	[ "$FINDTIME" -ge 60 ] 2>/dev/null || FINDTIME=60
+	[ "$FINDTIME" -le 86400 ] 2>/dev/null || FINDTIME=86400
+
+	case "$BANTIME" in ''|*[!0-9]*) BANTIME=3600;; esac
+	[ "$BANTIME" -ge 60 ] 2>/dev/null || BANTIME=60
+	[ "$BANTIME" -le 604800 ] 2>/dev/null || BANTIME=604800
+
+	CODES=""
+	for c in $CODES_RAW; do
+		case "$c" in 401|403) CODES="$CODES $c";; esac
+	done
+	CODES=${CODES# }
+	[ -n "$CODES" ] || CODES="401 403"
+}
+
+_emit_rule() {
+	local s="$1" enabled f2b target
+	config_get_bool enabled "$s" enabled 1
+	config_get_bool f2b "$s" f2b 0
+	config_get target "$s" target ""
+	[ "$enabled" = "1" ] && [ "$f2b" = "1" ] && [ -n "$target" ] &&
+		printf '%s/%s.log\n' "$LOG_DIR" "$s"
+}
+
+enabled_rules() {
+	config_load nginx_proxy
+	config_foreach _emit_rule proxy
+}
+
+needed() {
+	[ -r "$AWK" ] || return 1
+	[ -n "$(enabled_rules)" ]
+}
+
+init_table() {
+	mkdir -p "$LOG_DIR" || return 1
+	chmod 700 "$LOG_DIR" 2>/dev/null
+
+	if ! nft list table inet "$TABLE" >/dev/null 2>&1; then
+		nft add table inet "$TABLE" || return 1
+	fi
+
+	nft list set inet "$TABLE" banned4 >/dev/null 2>&1 ||
+		nft add set inet "$TABLE" banned4 '{ type ipv4_addr; flags timeout; }' || return 1
+	nft list set inet "$TABLE" banned6 >/dev/null 2>&1 ||
+		nft add set inet "$TABLE" banned6 '{ type ipv6_addr; flags timeout; }' || return 1
+
+	if ! nft list chain inet "$TABLE" input >/dev/null 2>&1; then
+		nft add chain inet "$TABLE" input \
+			'{ type filter hook input priority -10; policy accept; }' || return 1
+	fi
+
+	nft list chain inet "$TABLE" input 2>/dev/null | grep -q '@banned4' ||
+		nft add rule inet "$TABLE" input ip saddr @banned4 drop
+	nft list chain inet "$TABLE" input 2>/dev/null | grep -q '@banned6' ||
+		nft add rule inet "$TABLE" input ip6 saddr @banned6 drop
+}
+
+cleanup() {
+	nft delete table inet "$TABLE" >/dev/null 2>&1 || true
+}
+
+count_set() {
+	nft -j list set inet "$TABLE" "$1" 2>/dev/null |
+		grep -o '"val": "[^"]*"' | wc -l
+}
+
+valid_ip() {
+	case "$1" in
+		*:*) printf '%s' "$1" | grep -Eq '^[0-9A-Fa-f:]+$' ;;
+		*.*) printf '%s' "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' ;;
+		*) return 1 ;;
+	esac
+}
+
+ban() {
+	local ip="$1" set
+	load_settings
+	valid_ip "$ip" || { echo "invalid ip"; return 1; }
+	case "$ip" in *:*) set=banned6;; *) set=banned4;; esac
+	nft delete element inet "$TABLE" "$set" "{ $ip }" >/dev/null 2>&1
+	if nft add element inet "$TABLE" "$set" "{ $ip timeout ${BANTIME}s }"; then
+		log "banned $ip for ${BANTIME}s"
+		echo "banned $ip"
+	else
+		echo "ban failed"
+		return 1
+	fi
+}
+
+unban() {
+	local ip="$1" set
+	valid_ip "$ip" || { echo "invalid ip"; return 1; }
+	case "$ip" in *:*) set=banned6;; *) set=banned4;; esac
+	if nft delete element inet "$TABLE" "$set" "{ $ip }" >/dev/null 2>&1; then
+		echo "unbanned $ip"
+	else
+		echo "not banned: $ip"
+	fi
+}
+
+flush_bans() {
+	nft flush set inet "$TABLE" banned4 >/dev/null 2>&1
+	nft flush set inet "$TABLE" banned6 >/dev/null 2>&1
+	echo "flushed"
+}
+
+status() {
+	local running=no table=no b4=0 b6=0
+	load_settings
+	ps w 2>/dev/null | grep -q '[n]ginx-proxy-guard run' && running=yes
+	nft list table inet "$TABLE" >/dev/null 2>&1 && table=yes
+	if [ "$table" = "yes" ]; then
+		b4=$(count_set banned4)
+		b6=$(count_set banned6)
+	fi
+	echo "running=$running"
+	echo "table=$table"
+	echo "banned4=$b4"
+	echo "banned6=$b6"
+	echo "maxretry=$MAXRETRY"
+	echo "findtime=$FINDTIME"
+	echo "bantime=$BANTIME"
+	echo "codes=$CODES"
+}
+
+# 日志按 8 MB 轮转一次，避免 /var（tmpfs）被慢速扫描撑满。
+cap_logs() {
+	local f size
+	while :; do
+		sleep 30
+		for f in "$LOG_DIR"/*.log; do
+			[ -f "$f" ] || continue
+			size=$(wc -c < "$f" 2>/dev/null || echo 0)
+			[ "$size" -gt 8388608 ] 2>/dev/null || continue
+			mv "$f" "$f.old" 2>/dev/null || continue
+			: > "$f"
+			/usr/sbin/nginx -s reopen >/dev/null 2>&1
+			rm -f "$f.old"
+		done
+	done
+}
+
+run() {
+	local files cap_pid tail_pid awk_pid
+	load_settings
+	init_table || { log "cannot initialize nft table"; return 1; }
+	cap_logs &
+	cap_pid=$!
+	trap 'kill "$cap_pid" 2>/dev/null; [ -n "$tail_pid" ] && kill "$tail_pid" 2>/dev/null; [ -n "$awk_pid" ] && kill "$awk_pid" 2>/dev/null; rm -f "$FIFO"; exit 0' EXIT INT TERM
+	while :; do
+		files=$(enabled_rules)
+		if [ -z "$files" ]; then
+			sleep 5
+			continue
+		fi
+		rm -f "$FIFO"
+		mkfifo "$FIFO" || return 1
+		# shellcheck disable=SC2086
+		tail -F -n 0 $files >"$FIFO" 2>/dev/null &
+		tail_pid=$!
+		awk -v table="$TABLE" -v maxretry="$MAXRETRY" \
+			-v findtime="$FINDTIME" -v bantime="$BANTIME" \
+			-v codes="$CODES" -f "$AWK" <"$FIFO" &
+		awk_pid=$!
+		wait "$awk_pid"
+		kill "$tail_pid" 2>/dev/null
+		tail_pid=""
+		sleep 2
+	done
+}
+
+sync_guard() {
+	if needed; then
+		[ -x /etc/init.d/nginx-proxy-guard ] &&
+			/etc/init.d/nginx-proxy-guard restart >/dev/null 2>&1
+	else
+		[ -x /etc/init.d/nginx-proxy-guard ] &&
+			/etc/init.d/nginx-proxy-guard stop >/dev/null 2>&1
+		cleanup
+	fi
+}
+
+case "${1:-status}" in
+	run)      run ;;
+	sync)     sync_guard ;;
+	needed)   needed ;;
+	init)     load_settings; init_table ;;
+	status)   status ;;
+	ban)      shift; ban "$1" ;;
+	unban)    shift; unban "$1" ;;
+	flush)    flush_bans ;;
+	cleanup)  cleanup ;;
+	*) echo "usage: nginx-proxy-guard {run|sync|needed|init|status|ban <ip>|unban <ip>|flush|cleanup}" >&2; exit 1 ;;
+esac

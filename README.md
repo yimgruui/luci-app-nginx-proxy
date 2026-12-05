@@ -21,6 +21,7 @@
 - IPv4 / IPv6 / 双栈监听；
 - 可选「允许公网访问」：自动维护 `npxy_v4` / `npxy_v6` 防火墙规则；
 - 可选「HTTP 跳 HTTPS」：为规则域名在 80 端口生成跳转；
+- 可选「Fail2ban 防护」：只给勾选规则的站点写独立访问日志，401/403 超过阈值后把来源 IP 放进独立 nftables 集合，按时间自动解封；不依赖 Python/fail2ban 包；
 - 每条规则可加逐行 nginx `location` 指令，写错由 `nginx -t` 拦下并整份回滚；
 - 保存时校验目标、端口、域名字符集和 `extra` 语法；证书路径必须在允许列表内；开启认证但用户表为空时所有请求都会被拒绝（fail-closed），不会出现「以为有认证其实没有」。
 
@@ -49,7 +50,7 @@
 | 系统 | OpenWrt / ImmortalWrt 24.10（ipk）与 25.12（apk）；更老版本未测试 |
 | nginx | **`nginx-ssl`**（带 SSL 模块）。不要同时装非 SSL 的 `nginx` |
 | LuCI | `luci-compat` |
-| 工具 | `openssl-util`（生成/校验 htpasswd） |
+| 工具 | `openssl-util`（生成/校验 htpasswd）、`nftables`（Fail2ban 防护） |
 | 架构 | `all`（纯脚本 + LuCI 页面） |
 
 ## 安装
@@ -117,6 +118,7 @@ rm -rf /etc/nginx/conf.d/proxy.d /etc/nginx-proxy
 | `auth` | 开启 Basic Auth；用户来自全局用户表 |
 | `allow_wan` | 放行 WAN 到该监听端口（仅 TCP） |
 | `redirect` | 生成 80 → 本规则 HTTPS 端口的跳转；需要域名和证书 |
+| `f2b` | 开启该站点的 Fail2ban 防护；只影响日志与封禁，不影响代理本身 |
 | `extra` | 逐行插入 `location` 的 nginx 指令；每行必须以 `;` 结尾，不能含 `{` `}` |
 | `enabled` | 关闭后不渲染该规则，但保留配置 |
 
@@ -181,6 +183,32 @@ acme.sh --install-cert -d nas.example.com \
 - 勾了 `auth` 但用户表为空时，所有请求都会被拒绝（fail-closed），不会出现「以为有认证其实没有」；
 - 改用户或密码后要重新「保存并应用」才生效。
 
+## Fail2ban 防护
+
+内置一套轻量实现，不依赖 Python 版 `fail2ban`，也不需要额外装包。每条规则可以单独勾选
+「Fail2ban 防护」；只有勾选的站点才会写访问日志。
+
+- 日志：`/var/log/nginx-proxy/<section>.log`，格式只含来源 IP、时间、状态码、方法和 URI，不记录请求体或凭据；
+- 触发：同一来源 IP 在 `findtime` 秒内出现 `maxretry` 次 401/403；
+- 封禁：加入独立 nftables 表 `npxy_guard`，`bantime` 秒后自动过期；不写入 `fw4`，防火墙 reload 不会清掉；
+- 白名单：私网、回环、链路本地和 CGNAT 地址永不封禁，避免把 LAN 用户锁在外面；
+- 日志超过 8 MB 自动轮转；`/var/log` 是 tmpfs，重启后清空；
+- 页面可改阈值、选择统计哪些状态码、清空全部封禁。
+
+### 开销
+
+- 没有规则勾选时：不启动守护进程，不写日志，零开销；
+- 勾选后：主脚本、日志轮转子进程、`tail -F`、`awk` 共 4 个 busybox 进程，RSS 合计约 2–4 MB（VSZ 约 5–6 MB），空闲 CPU 接近 0；
+- nginx 只对启用的站点写访问日志，使用 4 KB buffer / 5 秒 flush，单请求开销很小；
+- 比安装 Python 版 `fail2ban`（包约 1.8 MB，另带 Python 运行时和 sqlite）轻得多。
+
+### 注意
+
+- 只适合客户端直连 nginx 的场景。如果前面还有 CDN/反向代理，`$remote_addr` 是上一跳地址，封禁会误伤；
+- 401/403 是应用层状态，有些应用正常访问也会返回 403，请按站点谨慎勾选；
+- 封禁表在重启或服务重启后清空；需要长期黑名单请用防火墙规则；
+- 它不是 WAF，也不做限速，不能替代上游自身的认证和补丁。
+
 ## 防火墙与公网访问
 
 勾选「允许公网访问」后，插件维护两条防火墙规则：
@@ -202,6 +230,10 @@ nginx-proxy apply            # 渲染 + nginx -t + reload，失败回滚
 nginx-proxy test             # 只渲染并 nginx -t，不改线上配置
 nginx-proxy render <dir>     # 渲染到指定目录，便于比对
 nginx-proxy show <section>   # 查看某条规则的渲染结果
+
+nginx-proxy-guard status     # 防护状态、封禁数量、当前阈值
+nginx-proxy-guard unban <ip> # 手动解封一个 IP
+nginx-proxy-guard flush      # 清空全部封禁
 ```
 
 改完 UCI 后也可以直接 `nginx-proxy apply`，适合脚本或 ansible 管理。
@@ -215,6 +247,10 @@ nginx-proxy show <section>   # 查看某条规则的渲染结果
 /etc/nginx-proxy/certs/              上传的证书
 /etc/nginx-proxy/htpasswd/users      Basic Auth 用户
 /etc/nginx-proxy/last-good/          上一次成功应用的配置
+/usr/sbin/nginx-proxy-guard          Fail2ban 守护脚本
+/usr/share/nginx-proxy/guard.awk     日志解析与封禁判断
+/etc/init.d/nginx-proxy-guard        开机服务（有规则才启动）
+/var/log/nginx-proxy/*.log           被保护站点的访问日志（tmpfs）
 ```
 
 ## 故障排查
@@ -230,6 +266,9 @@ nginx-proxy show <section>   # 查看某条规则的渲染结果
 | 改了没生效 | 必须点「保存并应用」；只「保存」不会渲染 |
 | LuCI 打不开 | 本插件不碰 LuCI 配置；若固件带 `nginx-guard`，看 `logread \| grep nginx-guard` |
 | 升级后规则没了 | 检查 `/etc/sysupgrade.conf` 是否保留 `/etc/nginx-proxy` 与 `/etc/config/nginx_proxy`；插件自身不写保留清单 |
+| Fail2ban 显示已停止 | `nginx-proxy-guard needed; echo $?`；确认至少一条规则勾选并启用，再看 `logread \| grep nginx-proxy-guard` |
+| 封禁不生效 | `nft list table inet npxy_guard`；确认请求确实返回 401/403，且来源不是私网/回环地址 |
+| 正常用户被封 | 页面「清空全部封禁」，或 `nginx-proxy-guard unban <ip>`；再把该状态码从统计里去掉 |
 
 ## 限制
 
@@ -238,6 +277,7 @@ nginx-proxy show <section>   # 查看某条规则的渲染结果
 - 不管理证书续期；
 - `extra` 是逃生口，写入的指令由使用者负责；
 - 只支持 TCP 放行；
+- Fail2ban 防护只解析 nginx 访问日志，不解析上游应用自己的日志；CDN 后面会封错地址；
 - 依赖现有 nginx 的 `uci.conf` 结构（`include conf.d/*.conf`），换 Web 栈前先确认。
 
 ## 构建

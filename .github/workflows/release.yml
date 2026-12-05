@@ -230,6 +230,7 @@ jobs:
             printf '%s\n' "- 规则化管理域名、监听端口、上游 host:port，支持 http/https 上游与 SNI"
             printf '%s\n' "- TLS（上传证书或引用已有证书）、WebSocket、Basic Auth、IPv4/IPv6 双栈"
             printf '%s\n' "- 可选 WAN 放行（仅 TCP）与 80 → HTTPS 跳转"
+            printf '%s\n' "- 可选 Fail2ban：按站点独立日志，401/403 超阈值自动加入 nftables 封禁集合，不需要 Python"
             printf '%s\n' "- 保存即校验：nginx -t 不通过自动回滚上一版"
             printf '%s\n\n' "- 同一个源码同时产出 24.10 的 ipk 与 25.12 的 apk"
 
@@ -238,7 +239,7 @@ jobs:
             printf '|---|---|---|\n'
             printf '| ipk | OpenWrt 24.10.8 | `opkg install` |\n'
             printf '| apk | OpenWrt 25.12.6 | `apk add` |\n\n'
-            printf '系统要求：`nginx-ssl`、`luci-compat`、`openssl-util`；不要同时安装非 SSL 的 `nginx`。\n\n'
+            printf '系统要求：`nginx-ssl`、`luci-compat`、`openssl-util`、`nftables`；不要同时安装非 SSL 的 `nginx`。\n\n'
 
             printf '### 安装\n\n'
             printf '```sh\n'
@@ -252,6 +253,7 @@ jobs:
             printf '### 升级注意\n\n'
             printf '%s\n' '- 覆盖安装即可；`/etc/config/nginx_proxy`、证书与认证用户不会被删除。'
             printf '%s\n' "- 升级后建议打开页面点一次「保存并应用」，让新版本重新渲染配置。"
+            printf '%s\n' "- 1.8.0 起可按规则勾选「Fail2ban guard」；不勾选不会写访问日志，也不会启动守护进程。"
             printf '%s\n' '- 升级固件时是否保留配置取决于 `/etc/sysupgrade.conf`；插件自身不写保留清单。'
             printf '%s\n\n' "- 从旧版升级后如果规则异常，先看页面报错，再执行 `nginx-proxy test` 定位。"
 

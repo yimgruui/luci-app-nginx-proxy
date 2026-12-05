@@ -11,6 +11,55 @@ local translate = require "luci.i18n".translate
 
 local DATA_DIR = "/etc/nginx-proxy"
 
+-- Fail2ban 防护的全局阈值；未保存过时用默认值。
+local function load_settings()
+	local s = uci:get_all("nginx_proxy", "settings") or {}
+	local function num(v, def, min, max)
+		v = tonumber(v)
+		if not v then return def end
+		v = math.floor(v)
+		if v < min then return min end
+		if v > max then return max end
+		return v
+	end
+	local codes = {}
+	for c in tostring(s.f2b_codes or ""):gmatch("%d+") do
+		if c == "401" or c == "403" then codes[#codes + 1] = c end
+	end
+	if #codes == 0 then codes = { "401", "403" } end
+	local code = table.concat(codes, " ")
+	return {
+		maxretry = num(s.f2b_maxretry, 5, 1, 100),
+		findtime = num(s.f2b_findtime, 600, 60, 86400),
+		bantime  = num(s.f2b_bantime, 3600, 60, 604800),
+		codes    = code,
+		code401  = code:find("401", 1, true) ~= nil,
+		code403  = code:find("403", 1, true) ~= nil,
+	}
+end
+
+local function guard_status()
+	local st = {
+		running = false, table = false, banned4 = 0, banned6 = 0, banned = 0,
+		maxretry = 5, findtime = 600, bantime = 3600, codes = "401 403",
+	}
+	local out = sys.exec("/usr/sbin/nginx-proxy-guard status 2>/dev/null") or ""
+	for line in out:gmatch("[^\n]+") do
+		local k, v = line:match("^([%w_]+)=(.*)$")
+		if k then st[k] = v end
+	end
+	st.running = st.running == "yes"
+	st.table = st.table == "yes"
+	st.banned4 = tonumber(st.banned4) or 0
+	st.banned6 = tonumber(st.banned6) or 0
+	st.banned = st.banned4 + st.banned6
+	st.maxretry = tonumber(st.maxretry) or 5
+	st.findtime = tonumber(st.findtime) or 600
+	st.bantime = tonumber(st.bantime) or 3600
+	return st
+end
+
+
 function index()
 	entry({"admin", "services", "nginx_proxy"}, call("action_page"), translate("Nginx Reverse Proxy"), 62).leaf = true
 end
@@ -92,6 +141,7 @@ local function load_rules()
 			extra   = (s.extra or "") ~= "",
 			allow   = s.allow_wan == "1",
 			redirect = s.redirect == "1",
+			f2b     = s.f2b == "1",
 		}
 	end)
 	table.sort(rules, function(a, b) return a.name < b.name end)
@@ -170,6 +220,41 @@ local function handle_post()
 		return apply_and_return()
 	end
 
+	if action == "saveguard" then
+		local maxretry = tonumber(http.formvalue("f2b_maxretry"))
+		local findtime = tonumber(http.formvalue("f2b_findtime"))
+		local bantime  = tonumber(http.formvalue("f2b_bantime"))
+		if not maxretry or maxretry < 1 or maxretry > 100
+			or not findtime or findtime < 60 or findtime > 86400
+			or not bantime or bantime < 60 or bantime > 604800 then
+			return { out = "", err = translate("Thresholds are out of range.") }
+		end
+		local codes = {}
+		if http.formvalue("f2b_code_401") == "1" then codes[#codes + 1] = "401" end
+		if http.formvalue("f2b_code_403") == "1" then codes[#codes + 1] = "403" end
+		if #codes == 0 then
+			return { out = "", err = translate("Select at least one HTTP status.") }
+		end
+		uci:section("nginx_proxy", "settings", "settings")
+		uci:set("nginx_proxy", "settings", "f2b_maxretry", tostring(math.floor(maxretry)))
+		uci:set("nginx_proxy", "settings", "f2b_findtime", tostring(math.floor(findtime)))
+		uci:set("nginx_proxy", "settings", "f2b_bantime", tostring(math.floor(bantime)))
+		uci:set("nginx_proxy", "settings", "f2b_codes", table.concat(codes, " "))
+		return apply_and_return()
+	end
+
+	if action == "unban" then
+		local ip = (http.formvalue("ip") or ""):gsub("%s", "")
+		if not ip:match("^[%w:%.]+$") or #ip > 45 then
+			return { out = "", err = translate("Invalid IP address.") }
+		end
+		return { out = sys.exec("/usr/sbin/nginx-proxy-guard unban " .. ip .. " 2>&1"), err = "" }
+	end
+
+	if action == "flushguard" then
+		return { out = sys.exec("/usr/sbin/nginx-proxy-guard flush 2>&1"), err = "" }
+	end
+
 	if action == "upload" then
 		local cname = (http.formvalue("cert_name") or ""):gsub("[^A-Za-z0-9_.%-]", "")
 		local crt = http.formvalue("cert_pem") or ""
@@ -238,6 +323,7 @@ local function handle_post()
 		uci:set("nginx_proxy", sec, "allow_wan", http.formvalue("allow_wan") == "1" and "1" or "0")
 		uci:set("nginx_proxy", sec, "ip_family", family)
 		uci:set("nginx_proxy", sec, "redirect", http.formvalue("redirect") == "1" and "1" or "0")
+		uci:set("nginx_proxy", sec, "f2b", http.formvalue("f2b") == "1" and "1" or "0")
 		if extra ~= "" then
 			uci:set("nginx_proxy", sec, "extra", extra)
 		else
@@ -279,6 +365,7 @@ function action_page()
 				family = all.ip_family or "both", extra = all.extra or "",
 				allow = all.allow_wan == "1",
 				redirect = all.redirect == "1",
+				f2b = all.f2b == "1",
 			}
 		end
 	end
@@ -294,6 +381,8 @@ function action_page()
 		token = disp.context.authtoken,
 		result = result,
 		edit = edit,
+		settings = load_settings(),
+		guard = guard_status(),
 		conftext = conftext,
 		confid = cid,
 		appver = pkgver("luci-app-nginx-proxy"),
