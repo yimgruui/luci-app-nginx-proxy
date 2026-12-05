@@ -215,10 +215,10 @@ jobs:
           set -euo pipefail
           PREV="$(git describe --tags --abbrev=0 "${GITHUB_SHA}^" 2>/dev/null || true)"
           if [[ -n "$PREV" && "$PREV" != "$TAG" ]]; then
-            CHANGES="$(git log --no-merges --pretty='- %s' "$PREV..$GITHUB_SHA" | grep -v '^- Initial commit$' | head -n 40)"
+            CHANGES="$(git log --no-merges --pretty='- %s' -n 40 "$PREV..$GITHUB_SHA" | grep -v '^- Initial commit$' || true)"
             COMPARE="https://github.com/${GITHUB_REPOSITORY}/compare/$PREV...$TAG"
           else
-            CHANGES="$(git log --no-merges --pretty='- %s' -n 20 "$GITHUB_SHA" | grep -v '^- Initial commit$')"
+            CHANGES="$(git log --no-merges --pretty='- %s' -n 20 "$GITHUB_SHA" | grep -v '^- Initial commit$' || true)"
             COMPARE=""
           fi
           [[ -n "$CHANGES" ]] || CHANGES="- 维护性更新"
