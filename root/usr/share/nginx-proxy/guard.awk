@@ -15,6 +15,21 @@ function valid_ip(ip,   a, i) {
 	return 0
 }
 
+function lan_route(ip,   cmd) {
+	cmd = "ip route get " ip " 2>/dev/null | grep -Eq 'dev " lan_if "| local '"
+	return system(cmd) == 0
+}
+
+function static_path(uri) {
+	if (uri ~ /^\/(luci-static|static)\//)
+		return 1
+	if (uri ~ /^\/(favicon\.ico|manifest\.json)(\?|$)/)
+		return 1
+	if (uri ~ /\.(js|css|png|jpe?g|gif|svg|ico|woff2?|ttf|map)(\?|$)/)
+		return 1
+	return 0
+}
+
 function private_ip(ip) {
 	if (ip ~ /^127\./ || ip ~ /^10\./ || ip ~ /^192\.168\./ || ip ~ /^169\.254\./)
 		return 1
@@ -36,6 +51,8 @@ function private_ip(ip) {
 
 	if (!valid_ip(ip) || private_ip(ip) || ts <= 0)
 		next
+	if (static_path($5))
+		next
 	if (index(" " codes " ", " " st " ") == 0)
 		next
 
@@ -47,6 +64,12 @@ function private_ip(ip) {
 
 	if (fails[ip] < maxretry)
 		next
+
+	# 路由器自身/LAN 客户端（GUA 也可能来自 LAN）不封禁
+	if (lan_route(ip)) {
+		fails[ip] = 0
+		next
+	}
 
 	setname = (index(ip, ":") ? "banned6" : "banned4")
 	cmd = "nft delete element inet " table " " setname " { " ip " } 2>/dev/null; " \

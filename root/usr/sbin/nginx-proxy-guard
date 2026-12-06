@@ -13,6 +13,7 @@
 
 TABLE=npxy_guard
 LOG_DIR=/var/log/nginx-proxy
+LAN_IF="${f2b_lan_if:-br-lan}"
 AWK=/usr/share/nginx-proxy/guard.awk
 FIFO=/tmp/nginx-proxy-guard.fifo
 
@@ -80,6 +81,14 @@ init_table() {
 	if ! nft list chain inet "$TABLE" input >/dev/null 2>&1; then
 		nft add chain inet "$TABLE" input \
 			'{ type filter hook input priority -10; policy accept; }' || return 1
+	fi
+
+	# LAN/本机流量不进入封禁判断：反代日志里的 LAN IPv6 是正常用户。
+	nft list chain inet "$TABLE" input 2>/dev/null | grep -q 'iifname "lo" accept' ||
+		nft insert rule inet "$TABLE" input iifname "lo" accept
+	if [ -n "$LAN_IF" ] && [ -d "/sys/class/net/$LAN_IF" ]; then
+		nft list chain inet "$TABLE" input 2>/dev/null | grep -q "iifname \"$LAN_IF\" accept" ||
+			nft insert rule inet "$TABLE" input iifname "$LAN_IF" accept
 	fi
 
 	nft list chain inet "$TABLE" input 2>/dev/null | grep -q '@banned4' ||
@@ -193,7 +202,7 @@ run() {
 		tail_pid=$!
 		awk -v table="$TABLE" -v maxretry="$MAXRETRY" \
 			-v findtime="$FINDTIME" -v bantime="$BANTIME" \
-			-v codes="$CODES" -f "$AWK" <"$FIFO" &
+			-v codes="$CODES" -v lan_if="$LAN_IF" -f "$AWK" <"$FIFO" &
 		awk_pid=$!
 		wait "$awk_pid"
 		kill "$tail_pid" 2>/dev/null

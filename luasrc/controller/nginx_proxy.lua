@@ -63,7 +63,7 @@ end
 -- WAN 丢弃日志限速是 fw4 的系统级设置；状态由 helper 的 wanlog status 提供。
 local function wanlog_status()
 	local st = {
-		enabled = false, zone = "", current_log = "", current_limit = "", limit = "10/minute",
+		enabled = false, zone = "", current_log = "", current_limit = "", limit = "1/minute",
 		original_log_set = false, original_log = "",
 		original_limit_set = false, original_limit = "",
 		drift = false,

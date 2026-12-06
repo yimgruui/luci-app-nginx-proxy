@@ -22,7 +22,7 @@
 - 可选「允许公网访问」：自动维护 `npxy_v4` / `npxy_v6` 防火墙规则；
 - 可选「HTTP 跳 HTTPS」：为规则域名在 80 端口生成跳转；
 - 可选「Fail2ban 防护」：只给勾选规则的站点写独立访问日志，401/403 超过阈值后把来源 IP 放进独立 nftables 集合，按时间自动解封；不依赖 Python/fail2ban 包；
-- 可选「WAN 丢弃日志」：给 fw4 的 WAN zone 开启 `10/minute` 限速的丢弃日志；记录启用前的原值，关闭或卸载插件时恢复；
+- 可选「WAN 丢弃日志」：给 fw4 的 WAN zone 开启 `1/minute` 限速的丢弃日志；记录启用前的原值，关闭或卸载插件时恢复；
 - 每条规则可加逐行 nginx `location` 指令，写错由 `nginx -t` 拦下并整份回滚；
 - 保存时校验目标、端口、域名字符集和 `extra` 语法；证书路径必须在允许列表内；开启认证但用户表为空时所有请求都会被拒绝（fail-closed），不会出现「以为有认证其实没有」。
 
@@ -192,7 +192,8 @@ acme.sh --install-cert -d nas.example.com \
 - 日志：`/var/log/nginx-proxy/<section>.log`，格式只含来源 IP、时间、状态码、方法和 URI，不记录请求体或凭据；
 - 触发：同一来源 IP 在 `findtime` 秒内出现 `maxretry` 次 401/403；
 - 封禁：加入独立 nftables 表 `npxy_guard`，`bantime` 秒后自动过期；不写入 `fw4`，防火墙 reload 不会清掉；
-- 白名单：私网、回环、链路本地和 CGNAT 地址永不封禁，避免把 LAN 用户锁在外面；
+- 白名单：私网、回环、链路本地和 CGNAT 地址永不封禁；路由器自身和 LAN 来源（包括 GUA 地址）也会在封禁前用路由表排除，不会把正常登录的管理员锁在外面；
+- 静态资源（`/luci-static/`、`manifest.json`、常见 js/css/图片字体）的 401 不计入阈值，避免一打开登录页就被判成暴力破解；
 - 日志超过 8 MB 自动轮转；`/var/log` 是 tmpfs，重启后清空；
 - 页面可改阈值、选择统计哪些状态码、清空全部封禁；标准 fw4 固件自带 `nft`，精简固件若没有请先安装 `nftables`。
 
@@ -213,13 +214,13 @@ acme.sh --install-cert -d nas.example.com \
 ## WAN 丢弃日志
 
 这是 **系统级 fw4 设置**，不是按规则生效的防护：开启后记录 WAN 区域被拒绝/丢弃的包，
-用于观察扫描和攻击面。默认限速 `10/minute`，避免刷爆 `logread` 的 512 KB 环形缓冲。
+用于观察扫描和攻击面。默认限速 `1/minute`，避免刷爆 `logread` 的 512 KB 环形缓冲。
 
 页面在「Fail2ban guard」下方有独立卡片；命令行：
 
 ```sh
 nginx-proxy wanlog status    # 当前状态、WAN zone、原值
-nginx-proxy wanlog on        # 记录原值，设置 log=1、log_limit=10/minute
+nginx-proxy wanlog on        # 记录原值，设置 log=1、log_limit=1/minute
 nginx-proxy wanlog off       # 恢复原值
 ```
 

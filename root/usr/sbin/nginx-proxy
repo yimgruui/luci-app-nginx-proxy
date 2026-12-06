@@ -232,7 +232,7 @@ collect_wan() {
 # 记录原值后再改 WAN zone；关闭或卸载时恢复原值，避免把用户的防火墙配置
 # 永久改成插件的默认。只按 name=wan 找 zone，不依赖 @zone[N] 顺序。
 # ---------------------------------------------------------------------------
-WANLOG_LIMIT=10/minute
+WANLOG_LIMIT=1/minute
 
 wanlog_zone() {
 	local s n
